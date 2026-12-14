@@ -60,6 +60,35 @@ function beep(ok) {
 }
 function token(text) { const m = String(text || "").match(/(?:^|[?&=\s])(\d{1,9}-[0-9a-f]{10})(?![0-9a-f])/); return m ? m[1] : ""; }
 function linked() { try { return !!(window.opener && !window.opener.closed); } catch (e) { return false; } }
+// الصرف: الماسح يكلّم الخادم مباشرة إن أعطته صفحة البقالة العنوان والرمز (في جزء # من الرابط، لا يصل إلى GitHub).
+// يُحفظ في هذا التبويب فقط، ويُمسح من شريط العنوان.
+const API = (() => {
+  try {
+    const h = new URLSearchParams(location.hash.slice(1));
+    if (h.get("api")) { sessionStorage.setItem("mkapi", JSON.stringify({ url: h.get("api"), pin: h.get("k") || "", helper: h.get("h") || "" })); history.replaceState(null, "", location.pathname + location.search); }
+    const x = JSON.parse(sessionStorage.getItem("mkapi") || "null");
+    return MODE === "redeem" && x && /^https:\/\/script\.google(usercontent)?\.com\//.test(x.url) ? x : null;
+  } catch (e) { return null; }
+})();
+async function api(fn, extra) {
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 45000);
+  try {
+    const r = await fetch(API.url, { method: "POST", body: JSON.stringify(Object.assign({ fn, pin: API.pin, helper: API.helper }, extra || {})), signal: ctl.signal });
+    return await r.json();
+  } finally { clearTimeout(to); }
+}
+async function redeemDirect(f) {
+  busy = true; show("", "جارٍ التسجيل…");
+  try {
+    const d = await api("scanRedeem", { token: f.token, answer: f.answer });
+    if (Array.isArray(d.cats)) { cats = d.cats; drawCats(); }
+    show(d.name, d.text, d.bad); beep(!d.bad);
+  } catch (e) {
+    delete recent[f.token + ":"]; // تُعاد قراءتها
+    show("", e.name === "AbortError" ? "تأخر الرد. أعد مسح البطاقة." : "تعذّر الاتصال بالخادم. تحقق من الإنترنت وأعد المسح.", true); beep(false);
+  }
+  busy = false;
+}
 function send(msg) { if (!linked()) return false; window.opener.postMessage(Object.assign({ type: "mk-scan", mode: MODE }, msg), "*"); return true; }
 
 // فئات الصرف من صفحة البقالة: تُختار مرة، وتبقى محفوظة على الجهاز
@@ -138,7 +167,8 @@ async function tick() {
     }
     // لا تُرسل البطاقة نفسها مرة أخرى قبل 4 ثوانٍ (وفي الصرف قبل 30 ثانية، كي لا يُصرف للطالب مرتين)
     const fresh = found.filter(f => { const key = f.token + ":" + (MODE === "multi" ? f.answer : ""); if (recent[key] && now - recent[key] < wait) return false; recent[key] = now; return true; });
-    if (fresh.length) {
+    if (fresh.length && API) redeemDirect(fresh[0]);
+    else if (fresh.length) {
       if (!send(MODE === "multi" ? { items: fresh } : MODE === "redeem" ? { text: fresh[0].token, answer: fresh[0].answer } : { text: fresh[0].token })) show("", "انقطع الاتصال بصفحة الحلقات. ارجع إليها واضغط زر المسح من جديد.", true);
       else { busy = true; show("", "جارٍ التسجيل…"); setTimeout(() => { busy = false; }, 2500); }
     }
@@ -148,7 +178,7 @@ async function tick() {
 
 async function start() {
   $("start").hidden = true;
-  if (!linked()) { show("", "افتح هذه الصفحة من زر المسح في صفحة الحلقات، لا مباشرة.", true); return; }
+  if (!linked() && !API) { show("", "افتح هذه الصفحة من زر المسح في صفحة الحلقات، لا مباشرة.", true); return; }
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error(""), { name: "NoApi" });
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: MODE === "multi" ? 1920 : 1280 } }, audio: false });
@@ -184,7 +214,8 @@ $("title").textContent = MODE === "multi" ? "ماسح إجابات الأنشط�
 $("hint").textContent = MODE === "multi" ? "مرّر الكاميرا على بطاقات الطلاب المرفوعة، فتُسجَّل إجاباتهم في صفحة الحلقات."
   : MODE === "redeem" ? "يرفع الطالب بطاقته وحرف الفئة التي يريدها في الأعلى (أ ب ج د)، فيظهر اسمه الأول والفئة، ويُصرف له مباشرة من رصيده."
   : "وجّه الكاميرا إلى باركود بطاقة الطالب، فيظهر اسمه الأول ويُسجَّل في صفحة الحلقات.";
-if (MODE === "redeem") send({ hello: true });
+if (MODE === "redeem" && API) api("scanCats").then(d => { if (Array.isArray(d.cats)) { cats = d.cats; drawCats(); } else if (d.bad) show("", d.text, true); }).catch(() => {});
+else if (MODE === "redeem") send({ hello: true });
 start();
 </script>
 </body>
