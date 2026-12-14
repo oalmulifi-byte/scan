@@ -7,44 +7,67 @@
 <title>ماسح البطاقات · تسميع الحلقات</title>
 <style>
   * { box-sizing:border-box; }
-  body { margin:0; min-height:100vh; background:#0d1b24; color:#fff; font:16px/1.5 Tajawal, Tahoma, "Segoe UI", sans-serif;
-         display:flex; flex-direction:column; align-items:center; gap:12px; padding:14px; }
-  h1 { margin:0; font-size:17px; opacity:.9; text-align:center; }
-  video { width:100%; max-width:520px; max-height:48vh; object-fit:cover; border-radius:14px; background:#000; }
-  #status { font-size:21px; font-weight:bold; min-height:1.6em; text-align:center; max-width:520px; width:100%;
-            position:sticky; top:0; z-index:2; background:#0d1b24; padding:6px 4px; border-radius:10px; }
+  body { margin:0; min-height:100vh; background:#0d1b24; color:#fff; font:16px/1.5 Tajawal, Tahoma, "Segoe UI", sans-serif; }
+  /* النتيجة في الأعلى ثابتة: الاسم الأول كبيراً للتأكد من الطالب، وتحته السطر الموضّح */
+  #top { position:sticky; top:0; z-index:5; background:#0d1b24; padding:10px 12px 8px; border-bottom:1px solid #24394a; text-align:center; }
+  h1 { margin:0 0 4px; font-size:14px; font-weight:normal; opacity:.75; }
+  #name { font-size:44px; font-weight:bold; line-height:1.15; min-height:1.15em; }
+  #status { font-size:18px; font-weight:bold; min-height:1.5em; }
+  #cats { display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:8px; }
+  #cats button { min-width:68px; padding:10px 8px; font-size:17px; background:#1b3446; border:2px solid #3b5c73; }
+  #cats button[aria-pressed="true"] { background:#1f7a5a; border-color:#b9f6ca; }
+  main { display:flex; flex-direction:column; align-items:center; gap:10px; padding:12px; }
+  video { width:100%; max-width:520px; max-height:52vh; object-fit:cover; border-radius:14px; background:#000; }
   #hint { opacity:.8; text-align:center; max-width:520px; }
   .row { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
   button { border:0; border-radius:12px; padding:12px 18px; font:inherit; font-weight:bold; background:#214b67; color:#fff; cursor:pointer; }
   button.ghost { background:#fff; color:#214b67; }
-  ul { margin:0; padding:0 18px; opacity:.85; max-width:520px; }
+  .ok { color:#b9f6ca; } .bad { color:#ffb4a9; }
 </style>
 </head>
 <body>
-<h1 id="title">ماسح بطاقات الطلاب</h1>
-<div id="status"></div>
-<video id="v" playsinline muted hidden></video>
-<div id="hint"></div>
-<div class="row">
-  <button type="button" id="start" hidden>🎥 تشغيل الكاميرا</button>
-  <button type="button" id="end" class="ghost">إنهاء</button>
+<div id="top">
+  <h1 id="title">ماسح بطاقات الطلاب</h1>
+  <div id="name"></div>
+  <div id="status"></div>
+  <div id="cats" hidden></div>
 </div>
+<main>
+  <video id="v" playsinline muted hidden></video>
+  <div id="hint"></div>
+  <div class="row">
+    <button type="button" id="start" hidden>🎥 تشغيل الكاميرا</button>
+    <button type="button" id="end" class="ghost">إنهاء</button>
+  </div>
+</main>
 <script>
 // صفحة مستقلة لأن Google تمنع الكاميرا المباشرة داخل صفحات Apps Script.
-// تُفتح من زر المسح في صفحة الحلقات، فتقرأ البطاقات وترسل كل قراءة إلى تلك الصفحة لتسجّلها، ثم تعرض ردها هنا.
+// تُفتح من زر المسح في صفحة الحلقات أو صفحة البقالة، فتقرأ البطاقات وترسل كل قراءة إلى تلك الصفحة لتسجّلها، ثم تعرض ردها هنا.
+// الأوضاع: one (التحضير)، multi (إجابات الأنشطة)، redeem (صرف البقالة مباشرة بالفئة المختارة).
 const $ = id => document.getElementById(id);
-const MODE = new URLSearchParams(location.search).get("m") === "multi" ? "multi" : "one";
+const MODE = ["multi", "redeem"].includes(new URLSearchParams(location.search).get("m")) ? new URLSearchParams(location.search).get("m") : "one";
 const v = $("v");
-let stream = null, timer = 0, busy = false, recent = {};
+let stream = null, timer = 0, busy = false, recent = {}, cats = [], steady = { key: "", n: 0 };
+const LET = ["أ", "ب", "ج", "د"];
 
-function say(text, bad) { $("status").textContent = text || ""; $("status").style.color = bad ? "#ffb4a9" : "#b9f6ca"; }
-function beep() {
+function show(name, text, bad) {
+  $("name").textContent = name || ""; $("name").className = bad ? "bad" : "ok";
+  $("status").textContent = text || ""; $("status").className = bad ? "bad" : "ok";
+}
+function beep(ok) {
   try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
-    o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.12); } catch (e) { /* بلا صوت */ }
+    o.frequency.value = ok === false ? 300 : 880; g.gain.value = 0.15; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + (ok === false ? 0.3 : 0.12)); } catch (e) { /* بلا صوت */ }
 }
 function token(text) { const m = String(text || "").match(/(?:^|[?&=\s])(\d{1,9}-[0-9a-f]{10})(?![0-9a-f])/); return m ? m[1] : ""; }
 function linked() { try { return !!(window.opener && !window.opener.closed); } catch (e) { return false; } }
-function send(msg) { if (!linked()) return false; window.opener.postMessage(Object.assign({ type: "mk-scan" }, msg), "*"); return true; }
+function send(msg) { if (!linked()) return false; window.opener.postMessage(Object.assign({ type: "mk-scan", mode: MODE }, msg), "*"); return true; }
+
+// فئات الصرف من صفحة البقالة: تُختار مرة، وتبقى محفوظة على الجهاز
+// دليل الفئات في الصرف: الحرف الذي في أعلى البطاقة يحدد الفئة (أ ب ج د) ونقاطها
+function drawCats() {
+  const box = $("cats"); box.replaceChildren(); box.hidden = MODE !== "redeem" || !cats.length;
+  cats.forEach(c => { const b = document.createElement("button"); b.type = "button"; b.disabled = true; b.textContent = `${c.letter || c.name} · ${c.points}`; box.append(b); });
+}
 
 function loadJsQR() {
   if (window.jsQR) return Promise.resolve();
@@ -57,19 +80,20 @@ function dir(loc) {
   if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? 0 : 2;
   return dx < 0 ? 1 : 3;
 }
-// يقرأ كل البطاقات في الإطار: قارئ المتصفح إن وُجد، وإلا jsQR على الصورة كاملة ثم على نوافذ أصغر
+// يقرأ البطاقات في الإطار: قارئ المتصفح إن وُجد، وإلا jsQR على الصورة كاملة (وفي الأنشطة على نوافذ أصغر أيضاً)
 async function readAll(src, w, h, maxPx, levels) {
   await loadJsQR();
   const k = Math.min(1, maxPx / Math.max(w, h)), c = document.createElement("canvas");
   const W = c.width = Math.round(w * k), H = c.height = Math.round(h * k);
   const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(src, 0, 0, W, H);
-  const out = [], seen = {};
+  const out = [], seen = {}, many = MODE === "multi", orient = MODE !== "one";
   const add = (data, loc) => { const t = token(data); if (t && !seen[t]) { seen[t] = 1; out.push({ token: t, answer: loc ? dir(loc) : -1 }); } };
   const jsq = (x, y, ww, hh) => window.jsQR(g.getImageData(x, y, ww, hh).data, ww, hh, { inversionAttempts: "attemptBoth" });
   if ("BarcodeDetector" in window) {
     try {
       const det = await new BarcodeDetector({ formats: ["qr_code"] }).detect(c);
       det.forEach(b => {
+        if (!orient) { add(b.rawValue, null); return; }
         const bb = b.boundingBox, pad = Math.max(bb.width, bb.height) * 0.25;
         const x = Math.max(0, Math.floor(bb.x - pad)), y = Math.max(0, Math.floor(bb.y - pad));
         const ww = Math.min(W - x, Math.ceil(bb.width + 2 * pad)), hh = Math.min(H - y, Math.ceil(bb.height + 2 * pad));
@@ -81,7 +105,7 @@ async function readAll(src, w, h, maxPx, levels) {
     } catch (e) { /* يكمل بـjsQR */ }
   }
   const scan = (x, y, ww, hh) => {
-    for (let n = 0; n < 6; n++) {
+    for (let n = 0; n < (many ? 6 : 1); n++) {
       const q = jsq(x, y, ww, hh); if (!q) return;
       const L = q.location, pts = [L.topLeftCorner, L.topRightCorner, L.bottomRightCorner, L.bottomLeftCorner];
       const cx = pts.reduce((a, p) => a + p.x, 0) / 4, cy = pts.reduce((a, p) => a + p.y, 0) / 4;
@@ -89,12 +113,10 @@ async function readAll(src, w, h, maxPx, levels) {
       pts.forEach((p, j) => { const px = x + cx + (p.x - cx) * 1.4, py = y + cy + (p.y - cy) * 1.4; j ? g.lineTo(px, py) : g.moveTo(px, py); });
       g.closePath(); g.fill();
       add(q.data, L);
-      if (MODE === "one") return;
     }
   };
   scan(0, 0, W, H);
-  if (MODE === "multi" || !out.length) (levels || []).forEach(f => {
-    if (MODE === "one" && out.length) return;
+  if (many) (levels || []).forEach(f => {
     const ww = Math.ceil(W * 2 / (f + 1)), hh = Math.ceil(H * 2 / (f + 1));
     for (let i = 0; i < f; i++) for (let j = 0; j < f; j++)
       scan(Math.min(W - ww, Math.round(i * W / (f + 1))), Math.min(H - hh, Math.round(j * H / (f + 1))), ww, hh);
@@ -105,14 +127,20 @@ async function readAll(src, w, h, maxPx, levels) {
 async function tick() {
   if (!stream) return;
   if (v.readyState >= 2 && !busy) {
-    const found = await readAll(v, v.videoWidth, v.videoHeight, MODE === "multi" ? 1100 : 900, MODE === "multi" ? [2, 3] : [])
-      .catch(e => { say(e.message || String(e), true); return []; });
-    const now = Date.now();
-    // لا تُرسل البطاقة نفسها (بالاتجاه نفسه) مرة أخرى قبل 4 ثوانٍ
-    const fresh = found.filter(f => { const key = f.token + ":" + (MODE === "multi" ? f.answer : ""); if (recent[key] && now - recent[key] < 4000) return false; recent[key] = now; return true; });
+    const found = await readAll(v, v.videoWidth, v.videoHeight, MODE === "multi" ? 1100 : 900, [2, 3])
+      .catch(e => { show("", e.message || String(e), true); return []; });
+    const now = Date.now(), wait = MODE === "redeem" ? 30000 : 4000;
+    // الصرف: لا تُعتمد القراءة حتى تثبت البطاقة على الاتجاه نفسه في قراءتين متتاليتين (لا أثناء تدويرها)
+    if (MODE === "redeem") {
+      const f = found.find(x => x.answer >= 0), key = f ? f.token + ":" + f.answer : "";
+      steady = key && key === steady.key ? { key, n: steady.n + 1 } : { key, n: key ? 1 : 0 };
+      if (steady.n < 2) found.length = 0; else found.splice(0, found.length, f);
+    }
+    // لا تُرسل البطاقة نفسها مرة أخرى قبل 4 ثوانٍ (وفي الصرف قبل 30 ثانية، كي لا يُصرف للطالب مرتين)
+    const fresh = found.filter(f => { const key = f.token + ":" + (MODE === "multi" ? f.answer : ""); if (recent[key] && now - recent[key] < wait) return false; recent[key] = now; return true; });
     if (fresh.length) {
-      if (!send(MODE === "multi" ? { mode: "multi", items: fresh } : { mode: "one", text: fresh[0].token })) say("انقطع الاتصال بصفحة الحلقات. ارجع إليها واضغط زر المسح من جديد.", true);
-      else { busy = true; say("جارٍ التسجيل…"); setTimeout(() => { busy = false; }, 1500); }
+      if (!send(MODE === "multi" ? { items: fresh } : MODE === "redeem" ? { text: fresh[0].token, answer: fresh[0].answer } : { text: fresh[0].token })) show("", "انقطع الاتصال بصفحة الحلقات. ارجع إليها واضغط زر المسح من جديد.", true);
+      else { busy = true; show("", "جارٍ التسجيل…"); setTimeout(() => { busy = false; }, 2500); }
     }
   }
   timer = setTimeout(tick, MODE === "multi" ? 500 : 300);
@@ -120,18 +148,18 @@ async function tick() {
 
 async function start() {
   $("start").hidden = true;
-  if (!linked()) { say("افتح هذه الصفحة من زر المسح في صفحة الحلقات (تسميع الحلقات)، لا مباشرة.", true); return; }
+  if (!linked()) { show("", "افتح هذه الصفحة من زر المسح في صفحة الحلقات، لا مباشرة.", true); return; }
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error(""), { name: "NoApi" });
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: MODE === "multi" ? 1920 : 1280 } }, audio: false });
     v.srcObject = stream; v.hidden = false;
-    try { await v.play(); } catch (e) { $("start").hidden = false; say("اضغط «🎥 تشغيل الكاميرا».", true); return; }
+    try { await v.play(); } catch (e) { $("start").hidden = false; show("", "اضغط «🎥 تشغيل الكاميرا».", true); return; }
     try { if (navigator.wakeLock) await navigator.wakeLock.request("screen"); } catch (e) { /* اختياري */ }
-    say(""); tick();
+    tick();
   } catch (e) {
     $("start").hidden = false;
     const n = e && e.name;
-    say(n === "NotAllowedError" ? "اسمح للصفحة باستخدام الكاميرا: اضغط القفل 🔒 بجانب العنوان ← الأذونات ← الكاميرا ← سماح، ثم «🎥 تشغيل الكاميرا»."
+    show("", n === "NotAllowedError" ? "اسمح للصفحة باستخدام الكاميرا: اضغط القفل 🔒 بجانب العنوان ← الأذونات ← الكاميرا ← سماح، ثم «🎥 تشغيل الكاميرا»."
       : n === "NotFoundError" || n === "OverconstrainedError" ? "لم تُعثر على كاميرا في هذا الجهاز."
       : n === "NotReadableError" ? "الكاميرا مشغولة بتطبيق آخر. أغلقه ثم «🎥 تشغيل الكاميرا»."
       : n === "NoApi" ? "هذا المتصفح لا يتيح الكاميرا. افتح الرابط في Chrome."
@@ -140,20 +168,23 @@ async function start() {
 }
 function stop() { clearTimeout(timer); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 
-// رد صفحة الحلقات: نتيجة التسجيل، وقد تطلب إغلاق الماسح (بعد اختيار طالب للصرف مثلاً)
+// رد صفحة الحلقات: الاسم الأول ونتيجة التسجيل، وقد يحمل فئات الصرف، أو يطلب إغلاق الماسح
 window.addEventListener("message", e => {
   if (!linked() || e.source !== window.opener) return;
   const d = e.data || {}; if (d.type !== "mk-scan-reply") return;
+  if (Array.isArray(d.cats)) { cats = d.cats; drawCats(); if (!d.text) return; }
   busy = false;
-  say(d.text, d.bad); if (!d.bad && d.text) beep();
-  if (d.close) { stop(); setTimeout(() => window.close(), 700); }
+  show(d.name, d.text, d.bad); if (d.name || d.text) beep(!d.bad);
+  if (d.close) { stop(); setTimeout(() => window.close(), 900); }
 });
 $("start").addEventListener("click", start);
-$("end").addEventListener("click", () => { send({ done: true }); stop(); window.close(); setTimeout(() => say("يمكنك إغلاق هذه النافذة والرجوع إلى صفحة الحلقات."), 300); });
+$("end").addEventListener("click", () => { send({ done: true }); stop(); window.close(); setTimeout(() => show("", "يمكنك إغلاق هذه النافذة والرجوع إلى صفحة الحلقات."), 300); });
 window.addEventListener("pagehide", stop);
-$("title").textContent = MODE === "multi" ? "ماسح إجابات الأنشطة" : "ماسح بطاقات الطلاب";
+$("title").textContent = MODE === "multi" ? "ماسح إجابات الأنشطة" : MODE === "redeem" ? "صرف البقالة بالبطاقة" : "ماسح بطاقات الطلاب";
 $("hint").textContent = MODE === "multi" ? "مرّر الكاميرا على بطاقات الطلاب المرفوعة، فتُسجَّل إجاباتهم في صفحة الحلقات."
-  : "وجّه الكاميرا إلى باركود بطاقة الطالب، فتُقرأ تلقائياً وتُسجَّل في صفحة الحلقات.";
+  : MODE === "redeem" ? "يرفع الطالب بطاقته وحرف الفئة التي يريدها في الأعلى (أ ب ج د)، فيظهر اسمه الأول والفئة، ويُصرف له مباشرة من رصيده."
+  : "وجّه الكاميرا إلى باركود بطاقة الطالب، فيظهر اسمه الأول ويُسجَّل في صفحة الحلقات.";
+if (MODE === "redeem") send({ hello: true });
 start();
 </script>
 </body>
