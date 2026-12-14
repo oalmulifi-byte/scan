@@ -214,6 +214,8 @@ $("title").textContent = MODE === "multi" ? "ماسح إجابات الأنشط�
 $("hint").textContent = MODE === "multi" ? "مرّر الكاميرا على بطاقات الطلاب المرفوعة، فتُسجَّل إجاباتهم في صفحة الحلقات."
   : MODE === "redeem" ? "يرفع الطالب بطاقته وحرف الفئة التي يريدها في الأعلى (أ ب ج د)، فيظهر اسمه الأول والفئة، ويُصرف له مباشرة من رصيده."
   : "وجّه الكاميرا إلى باركود بطاقة الطالب، فيظهر اسمه الأول ويُسجَّل في صفحة الحلقات.";
+// يبقي بيانات الخادم جاهزة ما دام الماسح مفتوحاً، فلا يتأخر مسح بعد فترة هدوء
+if (MODE === "redeem" && API) setInterval(() => { if (!document.hidden) api("scanCats").catch(() => {}); }, 8 * 60e3);
 if (MODE === "redeem" && API) api("scanCats").then(d => { if (Array.isArray(d.cats)) { cats = d.cats; drawCats(); } else if (d.bad) show("", d.text, true); }).catch(() => {});
 else if (MODE === "redeem") send({ hello: true });
 start();
